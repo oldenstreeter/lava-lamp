@@ -47,21 +47,30 @@
     'uniform vec2 uResolution;',
     'uniform float uDpr;',
     'uniform float uTime;',
-    'uniform vec3 uBlobs[12];',
+    'uniform vec4 uBlobs[12];',
+    'uniform vec2 uBlobDir[12];',
     'uniform vec3 uWax;',
     'uniform vec3 uBg;',
     'uniform vec3 uBgTop;',
     'float field(vec2 p){',
     '  float f = 0.0;',
     '  for(int i=0;i<12;i++){',
-    '    vec3 b = uBlobs[i];',
+    '    vec4 b = uBlobs[i];',
     '    vec2 rel = p - b.xy;',
-    '    float d2 = dot(rel,rel);',
-    '    float ang = atan(rel.y, rel.x + 0.0001);',
     '    float fi = float(i);',
-    '    float wob = 1.0 + 0.13*sin(ang*3.0 + uTime*1.2 + fi*2.1)',
-    '                    + 0.08*sin(ang*5.0 - uTime*0.8 + fi*1.7);',
+    '    float spd = clamp(b.w/70.0, 0.0, 1.0);',
+    '    vec2 dir = uBlobDir[i];',
+    '    float along = dot(rel, dir);',
+    '    float perp = dot(rel, vec2(-dir.y, dir.x));',
+    '    along /= (1.0 + spd*0.35);',
+    '    perp /= (1.0 - spd*0.15);',
+    '    float ang = atan(perp, along + 0.0001);',
+    '    float wa = 0.13*(1.0 - spd*0.85);',
+    '    float wb = 0.08*(1.0 - spd*0.85);',
+    '    float wob = 1.0 + wa*sin(ang*3.0 + uTime*1.2 + fi*2.1)',
+    '                    + wb*sin(ang*5.0 - uTime*0.8 + fi*1.7);',
     '    float re = b.z*wob;',
+    '    float d2 = along*along + perp*perp;',
     '    f += (re*re)/(d2+4.0);',
     '  }',
     '  return f;',
@@ -83,6 +92,8 @@
     '  float vig = smoothstep(1.3,0.4,length(uv-0.5));',
     '  col *= mix(0.8,1.0,vig);',
     '  float mask = smoothstep(0.98,1.05,f);',
+    '  float glow = exp(-pow((f-0.55)*2.5,2.0))*0.35;',
+    '  col += uWax*glow;',
     '  vec3 n = normalize(vec3(-fx*8.0,-fy*8.0,1.0));',
     '  vec3 L = normalize(vec3(-0.45,-0.65,0.75));',
     '  float diff = dot(n,L)*0.5+0.5;',
@@ -105,7 +116,8 @@
   var blobs = [];
   var gl = null, prog = null, useGL = false, ctx2d = null;
   var loc = {};
-  var blobData = new Float32Array(MAX_BLOBS * 3);
+  var blobData = new Float32Array(MAX_BLOBS * 4);
+  var blobDirData = new Float32Array(MAX_BLOBS * 2);
 
   var target = THEMES[0];
   var cur = { wax: THEMES[0].wax.slice(), bg: THEMES[0].bg.slice(), bgTop: THEMES[0].bgTop.slice() };
@@ -147,6 +159,7 @@
     loc.dpr    = gl.getUniformLocation(prog, 'uDpr');
     loc.time   = gl.getUniformLocation(prog, 'uTime');
     loc.blobs  = gl.getUniformLocation(prog, 'uBlobs[0]');
+    loc.blobDir = gl.getUniformLocation(prog, 'uBlobDir[0]');
     loc.wax    = gl.getUniformLocation(prog, 'uWax');
     loc.bg     = gl.getUniformLocation(prog, 'uBg');
     loc.bgTop  = gl.getUniformLocation(prog, 'uBgTop');
@@ -241,11 +254,21 @@
     gl.uniform1f(loc.time, simTime);
     for(var i=0; i<MAX_BLOBS; i++){
       var b = blobs[i];
-      blobData[i*3]     = b ? b.x : 0;
-      blobData[i*3 + 1] = b ? b.y : 0;
-      blobData[i*3 + 2] = b ? Math.max(0, b.r) : 0;
+      blobData[i*4]     = b ? b.x : 0;
+      blobData[i*4 + 1] = b ? b.y : 0;
+      blobData[i*4 + 2] = b ? Math.max(0, b.r) : 0;
+      var spd = b ? Math.sqrt(b.vx*b.vx + b.vy*b.vy) : 0;
+      blobData[i*4 + 3] = spd;
+      if(b && spd > 0.001){
+        blobDirData[i*2]     = b.vx / spd;
+        blobDirData[i*2 + 1] = b.vy / spd;
+      } else {
+        blobDirData[i*2]     = 1;
+        blobDirData[i*2 + 1] = 0;
+      }
     }
-    gl.uniform3fv(loc.blobs, blobData);
+    gl.uniform4fv(loc.blobs, blobData);
+    gl.uniform2fv(loc.blobDir, blobDirData);
     gl.uniform3f(loc.wax, cur.wax[0], cur.wax[1], cur.wax[2]);
     gl.uniform3f(loc.bg, cur.bg[0], cur.bg[1], cur.bg[2]);
     gl.uniform3f(loc.bgTop, cur.bgTop[0], cur.bgTop[1], cur.bgTop[2]);
@@ -261,6 +284,15 @@
     ctx2d.fillRect(0, 0, W, H);
     for(var i=0; i<blobs.length; i++){
       var b = blobs[i];
+      var glowR = b.r*2.8;
+      var gg = ctx2d.createRadialGradient(b.x, b.y, b.r*0.4, b.x, b.y, glowR);
+      gg.addColorStop(0, css(cur.wax, 0.22));
+      gg.addColorStop(0.6, css(cur.wax, 0.08));
+      gg.addColorStop(1, css(cur.wax, 0));
+      ctx2d.fillStyle = gg;
+      ctx2d.beginPath();
+      ctx2d.arc(b.x, b.y, glowR, 0, Math.PI*2);
+      ctx2d.fill();
       var rg = ctx2d.createRadialGradient(b.x, b.y, 0, b.x, b.y, Math.max(1, b.r*1.5));
       rg.addColorStop(0, css(cur.wax, 1));
       rg.addColorStop(0.55, css(cur.wax, 0.85));
