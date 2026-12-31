@@ -202,9 +202,11 @@
   function updatePhysics(dt){
     for(var i=0; i<blobs.length; i++){
       var b = blobs[i];
-      var heatTarget = b.y/H;
-      var rate = heatTarget > b.temp ? b.heatRate : b.coolRate;
-      b.temp += (heatTarget - b.temp) * Math.min(1, rate*dt);
+      if(b.y > H*0.8){
+        b.temp = Math.min(1, b.temp + b.heatRate*dt);
+      } else if(b.y < H*0.2){
+        b.temp = Math.max(0, b.temp - b.coolRate*dt);
+      }
       b.vy += -(b.temp - 0.5) * b.buoy * dt;
       b.vx += Math.sin(simTime*b.wanderFreq + b.phase) * 10 * dt;
       var damp = Math.exp(-dt*b.drag);
